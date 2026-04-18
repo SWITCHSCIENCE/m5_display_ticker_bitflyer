@@ -1,4 +1,4 @@
-#include "WiFiProv.h"
+#include <WiFiProv.h>
 #include <esp_wifi.h>
 #include <nvs_flash.h>
 
@@ -68,7 +68,7 @@ static void wifi_prov_event(arduino_event_t *sys_event)
     {
         drawProvMsg("Provisioning", "Failed");
         Serial.println("\nProvisioning failed!\nPlease reset to factory and retry provisioning\n");
-        if (sys_event->event_info.prov_fail_reason == WIFI_PROV_STA_AUTH_ERROR)
+        if (sys_event->event_info.prov_fail_reason == NETWORK_PROV_WIFI_STA_AUTH_ERROR)
             Serial.println("\nWi-Fi AP password incorrect");
         else
             Serial.println("\nWi-Fi AP not found....Add API \" nvs_flash_erase() \" before beginProvision()");
@@ -94,5 +94,5 @@ static void wifi_prov_event(arduino_event_t *sys_event)
 void wifi_start_provision(const char *service, const char *pop)
 {
     WiFi.onEvent(wifi_prov_event);
-    WiFiProv.beginProvision(WIFI_PROV_SCHEME_BLE, WIFI_PROV_SCHEME_HANDLER_FREE_BTDM, WIFI_PROV_SECURITY_1, pop, service);
+    WiFiProv.beginProvision(NETWORK_PROV_SCHEME_BLE, NETWORK_PROV_SCHEME_HANDLER_FREE_BTDM, NETWORK_PROV_SECURITY_1, pop, service);
 }
