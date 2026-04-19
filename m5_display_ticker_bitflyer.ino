@@ -42,13 +42,10 @@ const char wss_ca_cert[] =
     "4uJEvlz36hz1\n"
     "-----END CERTIFICATE-----\n";
 
-// Replace these placeholders with your actual Wi-Fi credentials.
-const char *wifi_ssid = "ssid";
-const char *wifi_password = "password";
-
 int ticker_style;
 int brightness;
 hw_timer_t *timer = nullptr;
+bool is_provisioning = false;
 
 #define MAKE_COLOR(r, g, b) (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3))
 #define BACKGROUND MAKE_COLOR(27, 31, 39)
@@ -195,11 +192,10 @@ void drawWifiStatus(const char *message)
 
 bool connectWifi()
 {
-    WiFi.mode(WIFI_STA);
-    WiFi.begin(wifi_ssid, wifi_password);
+    WiFi.begin();
 
     drawWifiStatus("WiFi connecting...");
-    Serial.printf("Connecting to WiFi SSID: %s\n", wifi_ssid);
+    Serial.printf("Connecting to WiFi");
 
     for (int i = 0; i < 20; ++i)
     {
@@ -439,6 +435,29 @@ void setup()
     cfg.serial_baudrate = 115200;
     M5.begin(cfg);
 
+    WiFi.mode(WIFI_STA);
+
+    if (!wifi_is_provisioned()) {
+        char service[16] = "PROV_123";
+        char pop[16];
+        char msg[128];
+
+        snprintf(pop, sizeof(pop), "%04d", esp_random() % 10000);
+        // snprintf(msg, sizeof(msg), "{\"ver\":\"v1\",\"name\":\"%s\",\"pop\":\"%s\",\"transport\":\"ble\",\"security\":\"1\"}", service, pop);
+        snprintf(msg, sizeof(msg), "{\"ver\":\"v1\",\"name\":\"%s\",\"pop\":\"%s\",\"transport\":\"ble\"}", service, pop);
+        Serial.println(msg);
+
+        M5.Display.fillScreen(BACKGROUND);
+        M5.Display.qrcode(msg, 69, 0, 182, 5);
+
+        snprintf(msg, sizeof(msg), "%s/%s", service, pop);
+        drawProvMsg("Provisioning", msg);
+
+        wifi_start_provision(service, pop);
+        is_provisioning = true;
+        return;
+    }
+
     if (!pref.begin("settings", false))
     {
         Serial.println("Preferences init failed");
@@ -466,6 +485,10 @@ void loop()
 {
     M5.update();
 
+    if (is_provisioning) {
+        return;
+    }
+
     if (M5.BtnA.wasPressed())
     {
         brightness = max(brightness - 1, 0);
@@ -480,6 +503,17 @@ void loop()
         pref.putUShort("bright", brightness);
     }
 
+    static uint32_t btnBPressedAt = 0;
+    if (M5.BtnB.wasPressed())
+    {
+        btnBPressedAt = millis();
+    }
+    if (M5.BtnB.isPressed() && millis() - btnBPressedAt > 3000)
+    {
+        wifi_clear_credentials();
+        delay(500);
+        esp_restart();
+    }
     if (M5.BtnB.wasReleased())
     {
         toggleTickerStyle();
