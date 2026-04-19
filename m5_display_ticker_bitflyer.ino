@@ -44,8 +44,8 @@ const char wss_ca_cert[] =
 
 int ticker_style;
 int brightness;
-hw_timer_t *timer = nullptr;
 bool is_provisioning = false;
+uint32_t lastTickerMessageAt = 0;
 
 #define MAKE_COLOR(r, g, b) (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3))
 #define BACKGROUND MAKE_COLOR(27, 31, 39)
@@ -81,6 +81,7 @@ bool is_provisioning = false;
 
 #define DEFAULT_STYLE 0
 #define DEFAULT_BRIGHTNESS 1
+#define MODULE_RESET_TIMEOUT_MS (60UL * 1000UL)
 
 static const uint8_t BRIGHTNESS_LEVELS[] = {
     80,
@@ -105,7 +106,7 @@ void connectWebsocket();
 void toggleTickerStyle();
 void setBrightness(int bright);
 
-void ARDUINO_ISR_ATTR resetModule()
+void resetModule()
 {
     esp_restart();
 }
@@ -244,7 +245,7 @@ void toggleTickerStyle()
 
 void onMessageCallback(WebsocketsMessage message)
 {
-    timerWrite(timer, 0);
+    lastTickerMessageAt = millis();
 
     DeserializationError error = deserializeJson(doc, message.data());
     if (error)
@@ -473,10 +474,7 @@ void setup()
     client.onMessage(onMessageCallback);
     client.onEvent(onEventsCallback);
     client.setCACert(wss_ca_cert);
-
-    timer = timerBegin(1000000);
-    timerAttachInterrupt(timer, &resetModule);
-    timerAlarm(timer, 60 * 1000 * 1000, false, 0);
+    lastTickerMessageAt = millis();
 
     connectWifi();
 }
@@ -487,6 +485,11 @@ void loop()
 
     if (is_provisioning) {
         return;
+    }
+
+    if ((uint32_t)(millis() - lastTickerMessageAt) >= MODULE_RESET_TIMEOUT_MS)
+    {
+        resetModule();
     }
 
     if (M5.BtnA.wasPressed())
