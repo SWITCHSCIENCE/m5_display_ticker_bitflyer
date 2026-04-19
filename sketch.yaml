@@ -1,0 +1,21 @@
+profiles:
+  core:
+    fqbn: esp32:esp32:m5stack_core:PartitionScheme=huge_app
+    platforms:
+      - platform: esp32:esp32
+    libraries:
+      - M5Unified (0.2.13)
+      - M5GFX (0.2.19)
+      - ArduinoJson (7.4.2)
+      - ArduinoWebsockets (0.5.4)
+  core2:
+    fqbn: esp32:esp32:m5stack_core2:PSRAM=disabled
+    platforms:
+      - platform: esp32:esp32
+    libraries:
+      - M5Unified (0.2.13)
+      - M5GFX (0.2.19)
+      - ArduinoJson (7.4.2)
+      - ArduinoWebsockets (0.5.4)
+
+default_profile: core2
