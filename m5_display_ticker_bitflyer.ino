@@ -4,6 +4,9 @@
 #include <WiFiProv.h>
 #include <WiFi.h>
 #include <M5Unified.h>
+#include "embedded_fonts/RobotoMono_BoldItalic22_vlw.h"
+#include "embedded_fonts/RobotoMono_Regular23_vlw.h"
+#include "embedded_fonts/RobotoMono_Regular32_vlw.h"
 
 using namespace websockets;
 
@@ -11,7 +14,7 @@ Preferences pref;
 WebsocketsClient client;
 DynamicJsonDocument doc(1024);
 M5Canvas canvas(&M5.Display);
-M5Canvas canvas2(&M5.Display);
+M5Canvas canvas_large(&M5.Display);
 
 const char *wss_endpoint = "wss://ws.lightstream.bitflyer.com/json-rpc";
 const char wss_ca_cert[] =
@@ -40,8 +43,8 @@ const char wss_ca_cert[] =
     "-----END CERTIFICATE-----\n";
 
 // Replace these placeholders with your actual Wi-Fi credentials.
-const char *wifi_ssid = "SSID";
-const char *wifi_password = "PASSWORD";
+const char *wifi_ssid = "ssid";
+const char *wifi_password = "password";
 
 int ticker_style;
 int brightness;
@@ -54,27 +57,30 @@ hw_timer_t *timer = nullptr;
 #define BID_TEXT_COLOR MAKE_COLOR(255, 192, 44)
 #define ASK_TEXT_COLOR MAKE_COLOR(255, 108, 79)
 
-#define REG_FONT fonts::lgfxJapanGothic_20
-#define REG_SPACEWIDTH 14
-
-#define BOLD_FONT fonts::lgfxJapanGothic_20
-#define BOLD_SPACEWIDTH 13
-
-#define LARGE_FONT fonts::lgfxJapanGothic_32
-#define LARGE_SPACEWIDTH 19
-#define LARGE_HIGH 35
-
 #define ROW_H 26
 #define BASE_OFS 3
 
-#define VOL24_X (320 - REG_SPACEWIDTH * 11)
+#define TICKER_SPRITE_W 225
+#define TICKER_SPRITE_H ROW_H
+#define LARGE_SPRITE_W 152
+#define LARGE_SPRITE_H 35
+#define STATUS_X 140
+#define STATUS_Y (ROW_H * 8)
+
+#define VOL24_W 160
+#define VOL24_X 160
 #define VOL24_Y (ROW_H * 0)
-#define ASK_X 0
 #define ASK_Y (ROW_H * 1)
-#define LTP_X (REG_SPACEWIDTH * 7)
 #define LTP_Y (ROW_H * 2)
-#define BID_X (REG_SPACEWIDTH * 7)
 #define BID_Y (ROW_H * 3)
+#define LARGE_LTP_X 19
+#define L_COL_W 95
+#define L_COL_X 0
+#define C_COL_W 130
+#define C_COL_X (L_COL_W)
+#define R_COL_W 95
+#define R_COL_X (L_COL_W + C_COL_W)
+#define COL_PADDING 4
 
 #define DEFAULT_STYLE 0
 #define DEFAULT_BRIGHTNESS 1
@@ -89,7 +95,7 @@ static const uint8_t BRIGHTNESS_LEVELS[] = {
 #define BRIGHTNESS_MAX (sizeof(BRIGHTNESS_LEVELS) / sizeof(BRIGHTNESS_LEVELS[0]))
 
 void drawTicker(JsonObject ticker, int ofx, int ofy);
-void drawTicker2(JsonObject ticker, long diff, int ofx, int ofy);
+void drawTicker_style0(JsonObject ticker, long diff, int ofx, int ofy);
 void drawDisparity(float disparity, int ofx, int ofy);
 void drawProvMsg(const char *msg1, const char *msg2);
 void configureCanvasFonts();
@@ -110,21 +116,24 @@ void ARDUINO_ISR_ATTR resetModule()
 template <typename TDisplay>
 void setRegularFont(TDisplay &display)
 {
-    display.setFont(&REG_FONT);
+    display.unloadFont();
+    display.loadFont(RobotoMono_Regular23_vlw);
     display.setTextSize(1);
 }
 
 template <typename TDisplay>
 void setBoldFont(TDisplay &display)
 {
-    display.setFont(&BOLD_FONT);
+    display.unloadFont();
+    display.loadFont(RobotoMono_BoldItalic22_vlw);
     display.setTextSize(1);
 }
 
 template <typename TDisplay>
 void setLargeFont(TDisplay &display)
 {
-    display.setFont(&LARGE_FONT);
+    display.unloadFont();
+    display.loadFont(RobotoMono_Regular32_vlw);
     display.setTextSize(1);
 }
 
@@ -133,23 +142,19 @@ void configureCanvasFonts()
     canvas.setColorDepth(16);
     setRegularFont(canvas);
 
-    canvas2.setColorDepth(16);
-    setLargeFont(canvas2);
+    canvas_large.setColorDepth(16);
+    setLargeFont(canvas_large);
 }
 
 void initTickerCanvases()
 {
     canvas.deleteSprite();
-    canvas2.deleteSprite();
+    canvas_large.deleteSprite();
 
+    canvas.createSprite(TICKER_SPRITE_W, TICKER_SPRITE_H);
     if (ticker_style == 0)
     {
-        canvas.createSprite(REG_SPACEWIDTH * 11, ROW_H);
-        canvas2.createSprite(LARGE_SPACEWIDTH * 8, LARGE_HIGH);
-    }
-    else
-    {
-        canvas.createSprite(REG_SPACEWIDTH * 15, ROW_H);
+        canvas_large.createSprite(LARGE_SPRITE_W, LARGE_SPRITE_H);
     }
 
     configureCanvasFonts();
@@ -157,8 +162,8 @@ void initTickerCanvases()
 
 void clearTickerRows()
 {
-    M5.Display.fillRect(0, ROW_H * 1, 320, ROW_H * 3, BACKGROUND);
-    M5.Display.fillRect(0, ROW_H * 5, 320, ROW_H * 3, BACKGROUND);
+    M5.Display.fillRect(0, ROW_H * 1, M5.Display.width(), ROW_H * 3, BACKGROUND);
+    M5.Display.fillRect(0, ROW_H * 5, M5.Display.width(), ROW_H * 3, BACKGROUND);
 }
 
 void drawStaticLayout()
@@ -182,12 +187,10 @@ void drawStaticLayout()
 
 void drawWifiStatus(const char *message)
 {
-    const int x = REG_SPACEWIDTH * 10;
-    const int y = ROW_H * 8;
-    setRegularFont(M5.Display);
-    M5.Display.setTextColor(WHITE, BACKGROUND);
-    M5.Display.fillRect(x, y, M5.Display.width() - x, ROW_H, BACKGROUND);
-    M5.Display.drawString(message, x, y + BASE_OFS);
+    // setRegularFont(M5.Display);
+    // M5.Display.setTextColor(WHITE, BACKGROUND);
+    // M5.Display.fillRect(STATUS_X, STATUS_Y, M5.Display.width() - STATUS_X, ROW_H, BACKGROUND);
+    // M5.Display.drawString(message, STATUS_X, STATUS_Y + BASE_OFS);
 }
 
 bool connectWifi()
@@ -270,7 +273,7 @@ void onMessageCallback(WebsocketsMessage message)
         long ltp = long(params_message["ltp"]);
         if (ticker_style == 0)
         {
-            drawTicker2(params_message, ltp - fx_btc_jpy_ltp, 0, ROW_H * 0);
+            drawTicker_style0(params_message, ltp - fx_btc_jpy_ltp, 0, ROW_H * 0);
         }
         else
         {
@@ -283,7 +286,7 @@ void onMessageCallback(WebsocketsMessage message)
         long ltp = long(params_message["ltp"]);
         if (ticker_style == 0)
         {
-            drawTicker2(params_message, ltp - btc_jpy_ltp, 0, ROW_H * 4);
+            drawTicker_style0(params_message, ltp - btc_jpy_ltp, 0, ROW_H * 4);
         }
         else
         {
@@ -295,7 +298,7 @@ void onMessageCallback(WebsocketsMessage message)
     if (btc_jpy_ltp > 0 && fx_btc_jpy_ltp > 0)
     {
         float disparity = ((float)fx_btc_jpy_ltp / (float)btc_jpy_ltp - 1.0f) * 100.0f;
-        drawDisparity(disparity, REG_SPACEWIDTH * 10, ROW_H * 8);
+        drawDisparity(disparity, STATUS_X, STATUS_Y);
     }
 }
 
@@ -331,32 +334,31 @@ void drawTicker(JsonObject ticker, int ofx, int ofy)
     float volume = float(ticker["volume"]);
 
     canvas.fillSprite(BACKGROUND);
-    canvas.drawLine(0, ROW_H - 1, canvas.width(), ROW_H - 1, BORDER_COLOR);
     canvas.setTextColor(NORMAL_TEXT_COLOR, BACKGROUND);
-    canvas.setCursor(0, BASE_OFS);
-    canvas.printf("%8dBTC", long(volume));
+    canvas.drawRightString(String(long(volume)) + "BTC", VOL24_W, BASE_OFS);
+    canvas.drawLine(0, ROW_H - 1, VOL24_W, ROW_H - 1, BORDER_COLOR);
     canvas.pushSprite(VOL24_X + ofx, VOL24_Y + ofy);
 
     canvas.fillSprite(BACKGROUND);
     canvas.setTextColor(ASK_TEXT_COLOR, BACKGROUND);
-    canvas.setCursor(0, BASE_OFS);
-    canvas.printf("%7.3f%8d", best_ask_size, best_ask);
-    canvas.pushSprite(ASK_X + ofx, ASK_Y + ofy);
+    canvas.drawRightString(String(best_ask_size, 3), L_COL_W - COL_PADDING, BASE_OFS);
+    canvas.drawRightString(String(best_ask), L_COL_W + C_COL_W - COL_PADDING, BASE_OFS);
+    canvas.pushSprite(L_COL_X + ofx, ASK_Y + ofy);
 
     canvas.fillSprite(BACKGROUND);
     canvas.setTextColor(NORMAL_TEXT_COLOR, BACKGROUND);
-    canvas.setCursor(0, BASE_OFS);
-    canvas.printf("%8d%7d", ltp, spread);
-    canvas.pushSprite(LTP_X + ofx, LTP_Y + ofy);
+    canvas.drawRightString(String(ltp), C_COL_W - COL_PADDING, BASE_OFS);
+    canvas.drawRightString(String(spread), C_COL_W + R_COL_W - COL_PADDING, BASE_OFS);
+    canvas.pushSprite(C_COL_X + ofx, LTP_Y + ofy);
 
     canvas.fillSprite(BACKGROUND);
     canvas.setTextColor(BID_TEXT_COLOR, BACKGROUND);
-    canvas.setCursor(0, BASE_OFS);
-    canvas.printf("%8d%7.3f", best_bid, best_bid_size);
-    canvas.pushSprite(BID_X + ofx, BID_Y + ofy);
+    canvas.drawRightString(String(best_bid), C_COL_W - COL_PADDING, BASE_OFS);
+    canvas.drawRightString(String(best_bid_size, 3), C_COL_W + R_COL_W - COL_PADDING, BASE_OFS);
+    canvas.pushSprite(C_COL_X + ofx, BID_Y + ofy);
 }
 
-void drawTicker2(JsonObject ticker, long diff, int ofx, int ofy)
+void drawTicker_style0(JsonObject ticker, long diff, int ofx, int ofy)
 {
     long ltp = long(ticker["ltp"]);
     long best_ask = long(ticker["best_ask"]);
@@ -365,51 +367,49 @@ void drawTicker2(JsonObject ticker, long diff, int ofx, int ofy)
     float volume = float(ticker["volume"]);
 
     canvas.fillSprite(BACKGROUND);
-    canvas.drawLine(0, ROW_H - 1, canvas.width(), ROW_H - 1, BORDER_COLOR);
     canvas.setTextColor(NORMAL_TEXT_COLOR, BACKGROUND);
-    canvas.setCursor(0, BASE_OFS);
-    canvas.printf("%8dBTC", long(volume));
+    canvas.drawRightString(String(long(volume)) + "BTC", VOL24_W, BASE_OFS);
+    canvas.drawLine(0, ROW_H - 1, VOL24_W, ROW_H - 1, BORDER_COLOR);
     canvas.pushSprite(VOL24_X + ofx, VOL24_Y + ofy);
 
     canvas.fillSprite(BACKGROUND);
     canvas.setTextColor(ASK_TEXT_COLOR, BACKGROUND);
-    canvas.setCursor(0, BASE_OFS);
-    canvas.printf("%8d", best_ask);
-    canvas.pushSprite(REG_SPACEWIDTH * 14 + ofx, ASK_Y + ofy);
+    canvas.drawRightString(String(best_ask), C_COL_W - COL_PADDING, BASE_OFS);
+    canvas.pushSprite(M5.Display.width() - C_COL_W + ofx, ASK_Y + ofy);
 
     canvas.fillSprite(BACKGROUND);
     canvas.setTextColor(NORMAL_TEXT_COLOR, BACKGROUND);
-    canvas.setCursor(0, BASE_OFS);
-    canvas.printf("%8d", spread);
-    canvas.pushSprite(REG_SPACEWIDTH * 14 + ofx, LTP_Y + ofy);
+    canvas.drawRightString(String(spread), C_COL_W - COL_PADDING, BASE_OFS);
+    canvas.pushSprite(M5.Display.width() - C_COL_W + ofx, LTP_Y + ofy);
 
     canvas.fillSprite(BACKGROUND);
     canvas.setTextColor(BID_TEXT_COLOR, BACKGROUND);
-    canvas.setCursor(0, BASE_OFS);
-    canvas.printf("%8d", best_bid);
-    canvas.pushSprite(REG_SPACEWIDTH * 14 + ofx, BID_Y + ofy);
+    canvas.drawRightString(String(best_bid), C_COL_W - COL_PADDING, BASE_OFS);
+    canvas.pushSprite(M5.Display.width() - C_COL_W + ofx, BID_Y + ofy);
 
+    int txt_color;
     if (diff > 0)
     {
-        canvas2.setTextColor(BID_TEXT_COLOR, BACKGROUND);
+        canvas_large.setTextColor(BID_TEXT_COLOR, BACKGROUND);
     }
     else if (diff < 0)
     {
-        canvas2.setTextColor(ASK_TEXT_COLOR, BACKGROUND);
+        canvas_large.setTextColor(ASK_TEXT_COLOR, BACKGROUND);
     }
     else
     {
-        canvas2.setTextColor(NORMAL_TEXT_COLOR, BACKGROUND);
+        canvas_large.setTextColor(NORMAL_TEXT_COLOR, BACKGROUND);
     }
 
-    canvas2.fillSprite(BACKGROUND);
-    canvas2.setCursor(0, BASE_OFS);
-    canvas2.printf("%8d", ltp);
-    canvas2.pushSprite(LARGE_SPACEWIDTH + ofx, LTP_Y - 3 + ofy);
+    canvas_large.fillSprite(BACKGROUND);
+    canvas_large.setCursor(0, BASE_OFS);
+    canvas_large.drawRightString(String(ltp), LARGE_SPRITE_W, BASE_OFS);
+    canvas_large.pushSprite(LARGE_LTP_X + ofx, LTP_Y - 3 + ofy);
 }
 
 void drawDisparity(float disparity, int ofx, int ofy)
 {
+    setRegularFont(canvas);
     canvas.fillSprite(BACKGROUND);
     canvas.setTextColor(NORMAL_TEXT_COLOR, BACKGROUND);
     canvas.setCursor(0, BASE_OFS);
